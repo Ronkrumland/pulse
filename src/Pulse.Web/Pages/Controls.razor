@@ -1,0 +1,201 @@
+@page "/controls"
+@implements IDisposable
+@inject PulseStateService State
+
+<PageTitle>Audio &amp; Media — Pulse</PageTitle>
+
+<div class="page-header">
+    <h1>Audio &amp; Media Controller</h1>
+    <span class="page-subtitle">Touch-ready 2-way controls via MQTT</span>
+</div>
+
+@if (State.SelectedDevice is not { } device)
+{
+    <div class="card empty-state">
+        <h2>No device selected</h2>
+        <p>Waiting for a Pulse agent to connect.</p>
+    </div>
+}
+else
+{
+    var audio = device.SessionTelemetry?.Audio;
+    var media = device.SessionTelemetry?.NowPlaying;
+    var online = device.SessionOnline;
+
+    @if (!online)
+    {
+        <div class="feedback-bar danger">
+            <span>Session agent for <strong>@device.DeviceId</strong> is offline. Controls are disabled until the user session reconnects.</span>
+        </div>
+    }
+
+    <section class="grid-2">
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Playback Output</h2>
+                <span class="pill @(audio?.PlaybackMuted == true ? "pill-danger" : "pill-accent")">
+                    @(audio?.PlaybackMuted == true ? "Muted" : $"{audio?.PlaybackVolumePercent ?? 0}%")
+                </span>
+            </div>
+
+            <div class="slider-row">
+                <button type="button"
+                        class="btn @(audio?.PlaybackMuted == true ? "btn-danger" : "")"
+                        disabled="@(!online)"
+                        @onclick="() => SetPlaybackMute(device.DeviceId, audio?.PlaybackMuted != true)">
+                    @(audio?.PlaybackMuted == true ? "Unmute" : "Mute")
+                </button>
+                <input type="range"
+                       class="volume-slider"
+                       min="0"
+                       max="100"
+                       value="@(audio?.PlaybackVolumePercent ?? 0)"
+                       disabled="@(!online)"
+                       @onchange="e => OnPlaybackVolumeChanged(device.DeviceId, e)" />
+                <span class="volume-readout">@(audio?.PlaybackVolumePercent ?? 0)%</span>
+            </div>
+
+            <div class="btn-row">
+                @foreach (var preset in VolumePresets)
+                {
+                    <button type="button" class="btn" disabled="@(!online)" @onclick="() => SetPlaybackVolume(device.DeviceId, preset)">
+                        @(preset)%
+                    </button>
+                }
+            </div>
+
+            <div class="card-title" style="margin-top:0.4rem;">Output Devices</div>
+            <div class="device-tile-list">
+                @if (audio?.PlaybackDevices is { Count: > 0 } playbackDevices)
+                {
+                    @foreach (var dev in playbackDevices)
+                    {
+                        <button type="button"
+                                class="device-tile @(dev.IsDefault ? "selected" : "")"
+                                disabled="@(!online)"
+                                @onclick="() => SetPlaybackDevice(device.DeviceId, dev.Id)">
+                            <span class="device-tile-name">@dev.Name</span>
+                            <span class="pill @(dev.IsDefault ? "pill-accent" : "pill-neutral")">
+                                @(dev.IsDefault ? "Active" : $"{dev.VolumePercent}%")
+                            </span>
+                        </button>
+                    }
+                }
+                else
+                {
+                    <div class="metric-sub">No playback devices reported.</div>
+                }
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Microphone &amp; Media</h2>
+                <span class="pill @(audio?.CaptureMuted == true ? "pill-danger" : "pill-ok")">
+                    @(audio?.CaptureMuted == true ? "Mic Muted" : $"Mic {audio?.CaptureVolumePercent ?? 0}%")
+                </span>
+            </div>
+
+            <div class="slider-row">
+                <button type="button"
+                        class="btn @(audio?.CaptureMuted == true ? "btn-danger" : "")"
+                        disabled="@(!online)"
+                        @onclick="() => SetCaptureMute(device.DeviceId, audio?.CaptureMuted != true)">
+                    @(audio?.CaptureMuted == true ? "Unmute Mic" : "Mute Mic")
+                </button>
+                <input type="range"
+                       class="volume-slider"
+                       min="0"
+                       max="100"
+                       value="@(audio?.CaptureVolumePercent ?? 0)"
+                       disabled="@(!online)"
+                       @onchange="e => OnCaptureVolumeChanged(device.DeviceId, e)" />
+                <span class="volume-readout">@(audio?.CaptureVolumePercent ?? 0)%</span>
+            </div>
+
+            @if (audio?.CaptureDevices is { Count: > 0 } captureDevices)
+            {
+                <div class="device-tile-list">
+                    @foreach (var mic in captureDevices)
+                    {
+                        <button type="button"
+                                class="device-tile @(mic.IsDefault ? "selected" : "")"
+                                disabled="@(!online)"
+                                @onclick="() => SetCaptureDevice(device.DeviceId, mic.Id)">
+                            <span class="device-tile-name">@mic.Name</span>
+                            <span class="pill @(mic.IsDefault ? "pill-accent" : "pill-neutral")">
+                                @(mic.IsDefault ? "Active" : $"{mic.VolumePercent}%")
+                            </span>
+                        </button>
+                    }
+                </div>
+            }
+
+            <div class="card-title" style="margin-top:0.5rem;">Now Playing</div>
+            <div class="media-deck">
+                <div class="peripheral-row">
+                    <div class="peripheral-info">
+                        <div class="peripheral-name">@(media?.IsActive == true ? (media.Title ?? "Unknown Track") : "Nothing Playing")</div>
+                        <div class="peripheral-meta">
+                            @if (media?.IsActive == true)
+                            {
+                                @($"{media.Artist ?? "Unknown Artist"}{(string.IsNullOrWhiteSpace(media.Album) ? "" : $" — {media.Album}")}")
+                            }
+                            else
+                            {
+                                @(media?.PlaybackStatus ?? "Stopped")
+                            }
+                        </div>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(media?.SourceApp))
+                    {
+                        <span class="pill pill-accent">@media.SourceApp</span>
+                    }
+                </div>
+
+                <div class="media-buttons">
+                    <button type="button" class="btn media-btn" disabled="@(!online)" @onclick='() => SendMedia(device.DeviceId, "media.previous")'>⏮ Prev</button>
+                    <button type="button" class="btn btn-primary media-btn" disabled="@(!online)" @onclick='() => SendMedia(device.DeviceId, "media.play_pause")'>⏯ Play</button>
+                    <button type="button" class="btn media-btn" disabled="@(!online)" @onclick='() => SendMedia(device.DeviceId, "media.stop")'>⏹ Stop</button>
+                    <button type="button" class="btn media-btn" disabled="@(!online)" @onclick='() => SendMedia(device.DeviceId, "media.next")'>⏭ Next</button>
+                </div>
+            </div>
+        </div>
+    </section>
+}
+
+@code {
+    private static readonly int[] VolumePresets = [25, 50, 75, 100];
+
+    protected override void OnInitialized() => State.StateChanged += OnChanged;
+
+    private Task SetPlaybackDevice(string deviceId, string audioDeviceId) =>
+        State.SendCommandAsync(deviceId, "audio.set_playback_device", new { deviceId = audioDeviceId });
+
+    private Task SetCaptureDevice(string deviceId, string audioDeviceId) =>
+        State.SendCommandAsync(deviceId, "audio.set_capture_device", new { deviceId = audioDeviceId });
+
+    private Task SetPlaybackVolume(string deviceId, int volumePercent) =>
+        State.SendCommandAsync(deviceId, "audio.set_playback_volume", new { volumePercent });
+
+    private Task OnPlaybackVolumeChanged(string deviceId, ChangeEventArgs e) =>
+        int.TryParse(e.Value?.ToString(), out var v) ? SetPlaybackVolume(deviceId, v) : Task.CompletedTask;
+
+    private Task OnCaptureVolumeChanged(string deviceId, ChangeEventArgs e) =>
+        int.TryParse(e.Value?.ToString(), out var v)
+            ? State.SendCommandAsync(deviceId, "audio.set_capture_volume", new { volumePercent = v })
+            : Task.CompletedTask;
+
+    private Task SetPlaybackMute(string deviceId, bool muted) =>
+        State.SendCommandAsync(deviceId, "audio.set_playback_mute", new { muted });
+
+    private Task SetCaptureMute(string deviceId, bool muted) =>
+        State.SendCommandAsync(deviceId, "audio.set_capture_mute", new { muted });
+
+    private Task SendMedia(string deviceId, string action) =>
+        State.SendCommandAsync(deviceId, action);
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => State.StateChanged -= OnChanged;
+}

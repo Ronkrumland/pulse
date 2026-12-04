@@ -1,0 +1,40 @@
+@using System.Globalization
+@inject PreferencesService Prefs
+
+@{
+    var ratio = Celsius is float c ? Math.Clamp(c / 100f, 0f, 1f) : 0f;
+    const double circumference = 2 * Math.PI * 34;
+    var dashOffset = circumference * (1 - ratio);
+    var strokeColor = Celsius switch
+    {
+        null => "var(--text-muted)",
+        >= 85f => "var(--status-danger)",
+        >= 70f => "var(--status-warn)",
+        _ => AccentColor
+    };
+}
+
+<div class="gauge-wrap">
+    <svg class="gauge-svg" viewBox="0 0 84 84" aria-hidden="true">
+        <circle cx="42" cy="42" r="34" fill="none" stroke="var(--bg-input)" stroke-width="8" />
+        <circle cx="42" cy="42" r="34" fill="none"
+                stroke="@strokeColor"
+                stroke-width="8"
+                stroke-linecap="round"
+                stroke-dasharray="@circumference.ToString("0.0", CultureInfo.InvariantCulture)"
+                stroke-dashoffset="@dashOffset.ToString("0.0", CultureInfo.InvariantCulture)"
+                transform="rotate(-90 42 42)" />
+    </svg>
+    <div>
+        <div class="card-title">@Label</div>
+        <div class="metric-big">@Prefs.FormatTemperature(Celsius)</div>
+        <div class="metric-sub">@Subtitle</div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public float? Celsius { get; set; }
+    [Parameter] public string Subtitle { get; set; } = "";
+    [Parameter] public string AccentColor { get; set; } = "var(--accent)";
+}

@@ -4,6 +4,7 @@
     <Project Path="src/Pulse.Agent.Windows.Session/Pulse.Agent.Windows.Session.csproj" />
     <Project Path="src/Pulse.Contracts/Pulse.Contracts.csproj" />
     <Project Path="src/Pulse.Server/Pulse.Server.csproj" />
+    <Project Path="src/Pulse.Web/Pulse.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Pulse.Agent.Tests/Pulse.Agent.Tests.csproj" />

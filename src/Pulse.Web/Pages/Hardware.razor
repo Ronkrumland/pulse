@@ -1,0 +1,153 @@
+@page "/hardware"
+@implements IDisposable
+@inject PulseStateService State
+@inject PreferencesService Prefs
+
+<PageTitle>Hardware &amp; Gear — Pulse</PageTitle>
+
+<div class="page-header">
+    <h1>Hardware &amp; Peripherals</h1>
+    <span class="page-subtitle">Live sensors, memory breakdown, and battery levels</span>
+</div>
+
+@if (State.SelectedDevice is not { } device)
+{
+    <div class="card empty-state">
+        <h2>No device telemetry yet</h2>
+        <p>Waiting for sensor readings from Pulse.Server.</p>
+    </div>
+}
+else
+{
+    var hw = device.Telemetry;
+    var session = device.SessionTelemetry;
+    var history = State.GetThermalHistory(device.DeviceId);
+    var ramPct = CalcPercent(hw?.MemoryUsedMegabytes, hw?.MemoryTotalMegabytes);
+    var vramPct = CalcPercent(hw?.GpuMemoryUsedMegabytes, hw?.GpuMemoryTotalMegabytes);
+
+    <section class="grid-2">
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Thermal Trend (This Session)</h2>
+                <span class="pill @(device.IsStale ? "pill-warn" : "pill-ok")">
+                    @(device.IsStale ? "Stale / Offline" : "Live")
+                </span>
+            </div>
+            <ThermalSparkline Points="@history" />
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Memory Breakdown</h2>
+                @if (hw?.ObservedAt is { } obs)
+                {
+                    <span class="metric-sub">@obs.ToLocalTime().ToString("h:mm:ss tt")</span>
+                }
+            </div>
+
+            <div>
+                <div class="card-header" style="margin-bottom:0.35rem;">
+                    <strong>System RAM</strong>
+                    <span>@FormatMemoryDetail(hw?.MemoryUsedMegabytes, hw?.MemoryTotalMegabytes, ramPct)</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" style="width: @(ramPct ?? 0)%;"></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="card-header" style="margin-bottom:0.35rem;">
+                    <strong>GPU VRAM</strong>
+                    <span>@FormatMemoryDetail(hw?.GpuMemoryUsedMegabytes, hw?.GpuMemoryTotalMegabytes, vramPct)</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill secondary" style="width: @(vramPct ?? 0)%;"></div>
+                </div>
+            </div>
+
+            <div class="hero-meta" style="margin-top:auto;">
+                <span>CPU: <strong>@Prefs.FormatTemperature(hw?.CpuTemperatureCelsius)</strong></span>
+                <span>·</span>
+                <span>GPU: <strong>@Prefs.FormatTemperature(hw?.GpuTemperatureCelsius)</strong></span>
+                @if (device.LastSeenAt is { } seen)
+                {
+                    <span>·</span>
+                    <span>Last seen @seen.ToLocalTime().ToString("h:mm:ss tt")</span>
+                }
+            </div>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-header">
+            <h2 class="card-title">Peripherals &amp; Battery Status</h2>
+            <span class="pill @(device.SessionOnline ? "pill-ok" : "pill-neutral")">
+                @(device.SessionOnline ? "Session Active" : "Session Offline")
+            </span>
+        </div>
+
+        <div class="grid-2">
+            @if (session?.Keyboard is { } kb && !string.IsNullOrWhiteSpace(kb.Name))
+            {
+                <div class="peripheral-row">
+                    <div class="peripheral-info">
+                        <div class="peripheral-name">@kb.Name</div>
+                        <div class="peripheral-meta">Active Keyboard · @(kb.ConnectionType ?? "Connected")</div>
+                    </div>
+                    <BatteryBadge BatteryPercent="@kb.BatteryPercent" IsCharging="@kb.IsCharging" />
+                </div>
+            }
+
+            @if (session?.LogitechPeripherals is { Count: > 0 } peripherals)
+            {
+                @foreach (var item in peripherals)
+                {
+                    <div class="peripheral-row">
+                        <div class="peripheral-info">
+                            <div class="peripheral-name">@item.Name</div>
+                            <div class="peripheral-meta">
+                                @item.Vendor @item.Category · @(item.ConnectionType ?? "USB / Wireless") · @(item.IsConnected ? "Connected" : "Disconnected")
+                            </div>
+                        </div>
+                        <BatteryBadge BatteryPercent="@item.BatteryPercent" IsCharging="@item.IsCharging" />
+                    </div>
+                }
+            }
+            else if (session?.Keyboard is null)
+            {
+                <div class="metric-sub">No peripherals currently reported by the session agent.</div>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        State.StateChanged += OnChanged;
+        Prefs.Changed += OnChanged;
+    }
+
+    private static int? CalcPercent(float? used, float? total) =>
+        used is float u && total is float t && t > 0
+            ? (int)Math.Round(Math.Clamp(u / t * 100f, 0f, 100f))
+            : null;
+
+    private static string FormatMemoryDetail(float? usedMb, float? totalMb, int? pct)
+    {
+        if (usedMb is not float u || totalMb is not float t)
+        {
+            return "—";
+        }
+
+        return $"{u / 1024f:0.1} / {t / 1024f:0.1} GB ({pct ?? 0}%)";
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        State.StateChanged -= OnChanged;
+        Prefs.Changed -= OnChanged;
+    }
+}

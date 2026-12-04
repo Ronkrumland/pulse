@@ -1,0 +1,17 @@
+<Router AppAssembly="@typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Not found — Pulse</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="empty-state">
+                <div class="empty-icon">404</div>
+                <h2>Page not found</h2>
+                <p>The view you requested doesn't exist.</p>
+                <a class="btn btn-primary" href="/">Back to Overview</a>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>
