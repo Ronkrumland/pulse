@@ -1,0 +1,161 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject PulseStateService State
+@inject PreferencesService Prefs
+
+<div class="app-shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 12h4l3-7 4 14 3-7h6" />
+                </svg>
+            </div>
+            <div>
+                <div class="brand-name">Pulse</div>
+                <div class="brand-sub">Telemetry &amp; Control</div>
+            </div>
+        </div>
+
+        <nav class="nav-list" aria-label="Primary navigation">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <span>Overview</span>
+            </NavLink>
+            <NavLink class="nav-link" href="controls">
+                <span>Audio &amp; Media</span>
+            </NavLink>
+            <NavLink class="nav-link" href="hardware">
+                <span>Hardware &amp; Gear</span>
+            </NavLink>
+            <NavLink class="nav-link" href="settings">
+                <span>Settings</span>
+            </NavLink>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="pill @StreamPillClass">
+                <span class="pill-dot"></span>
+                <span>@StreamLabel</span>
+            </div>
+            <button type="button" class="btn" @onclick="ToggleFullscreen">
+                Full Screen
+            </button>
+        </div>
+    </aside>
+
+    <div class="main-column">
+        <header class="topbar">
+            <div class="topbar-left">
+                @if (State.Devices.Count > 1)
+                {
+                    <select class="device-select" value="@State.SelectedDevice?.DeviceId" @onchange="OnDeviceChanged" aria-label="Select device">
+                        @foreach (var device in State.Devices)
+                        {
+                            <option value="@device.DeviceId">@device.DeviceId @(device.Online || device.SessionOnline ? "" : "(Offline)")</option>
+                        }
+                    </select>
+                }
+                else if (State.SelectedDevice is { } single)
+                {
+                    <div class="pill @(single.Online || single.SessionOnline ? "pill-ok" : "pill-danger")">
+                        <span class="pill-dot"></span>
+                        <span>@single.DeviceId</span>
+                    </div>
+                }
+                else
+                {
+                    <span class="page-subtitle">Waiting for devices...</span>
+                }
+            </div>
+
+            <div class="topbar-right">
+                <div class="pill @StreamPillClass">
+                    <span class="pill-dot"></span>
+                    <span>@StreamLabel</span>
+                </div>
+                <button type="button" class="btn btn-icon" title="Refresh" aria-label="Refresh" @onclick="State.RefreshAsync">
+                    ↻
+                </button>
+            </div>
+        </header>
+
+        <main class="page-content">
+            @if (!string.IsNullOrWhiteSpace(State.LastError))
+            {
+                <div class="feedback-bar danger">
+                    <span>@State.LastError</span>
+                    <button type="button" class="btn" @onclick="State.RefreshAsync">Retry</button>
+                </div>
+            }
+
+            @if (State.LastCommand is { } cmd)
+            {
+                <div class="feedback-bar @(cmd.IsPending ? "pending" : cmd.Succeeded ? "ok" : "danger")">
+                    <span><strong>@cmd.Action</strong>: @cmd.Message</span>
+                    <button type="button" class="btn btn-icon" aria-label="Dismiss" @onclick="State.ClearCommandFeedback">✕</button>
+                </div>
+            }
+
+            @Body
+        </main>
+    </div>
+
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+        <NavLink class="bottom-nav-link" href="" Match="NavLinkMatch.All">
+            <span>Overview</span>
+        </NavLink>
+        <NavLink class="bottom-nav-link" href="controls">
+            <span>Controls</span>
+        </NavLink>
+        <NavLink class="bottom-nav-link" href="hardware">
+            <span>Hardware</span>
+        </NavLink>
+        <NavLink class="bottom-nav-link" href="settings">
+            <span>Settings</span>
+        </NavLink>
+    </nav>
+</div>
+
+@code {
+    private string StreamPillClass => State.ConnectionState switch
+    {
+        StreamConnectionState.Live => "pill-ok",
+        StreamConnectionState.Connecting or StreamConnectionState.Reconnecting => "pill-warn",
+        _ => "pill-danger"
+    };
+
+    private string StreamLabel => State.ConnectionState switch
+    {
+        StreamConnectionState.Live => "Live",
+        StreamConnectionState.Connecting => "Connecting",
+        StreamConnectionState.Reconnecting => "Reconnecting",
+        _ => "Offline"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        State.StateChanged += OnAppChanged;
+        Prefs.Changed += OnAppChanged;
+
+        await Prefs.InitializeAsync();
+        await State.StartAsync();
+    }
+
+    private void OnDeviceChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string id && !string.IsNullOrWhiteSpace(id))
+        {
+            State.SelectDevice(id);
+        }
+    }
+
+    private Task ToggleFullscreen() => Prefs.ToggleFullscreenAsync();
+
+    private void OnAppChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        State.StateChanged -= OnAppChanged;
+        Prefs.Changed -= OnAppChanged;
+    }
+}

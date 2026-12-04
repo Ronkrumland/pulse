@@ -1,0 +1,133 @@
+@page "/settings"
+@implements IDisposable
+@inject PreferencesService Prefs
+@inject PulseStateService State
+@inject PulseApiClient Api
+
+<PageTitle>Settings — Pulse</PageTitle>
+
+<div class="page-header">
+    <h1>Settings</h1>
+    <span class="page-subtitle">Themes, display density, and connection status</span>
+</div>
+
+<section class="card">
+    <div class="card-header">
+        <h2 class="card-title">Theme</h2>
+        <span class="pill pill-accent">@ThemeCatalog.Resolve(Prefs.ThemeId).Name</span>
+    </div>
+
+    <div class="theme-grid">
+        @foreach (var theme in ThemeCatalog.All)
+        {
+            var isSelected = theme.Id.Equals(Prefs.ThemeId, StringComparison.OrdinalIgnoreCase);
+            <button type="button"
+                    class="theme-card @(isSelected ? "active" : "")"
+                    @onclick="() => Prefs.SetThemeAsync(theme.Id)">
+                <div class="theme-preview" style="background: @theme.BackgroundSwatch;">
+                    <div style="background: @theme.SurfaceSwatch; padding: 6px 10px; border-radius: 7px; font-size: 0.72rem; font-weight: 700; color: @theme.AccentSwatch;">
+                        @theme.Mode
+                    </div>
+                    <div class="theme-swatches">
+                        <span class="swatch" style="background: @theme.SurfaceSwatch;"></span>
+                        <span class="swatch" style="background: @theme.AccentSwatch;"></span>
+                        <span class="swatch" style="background: @theme.SecondarySwatch;"></span>
+                    </div>
+                </div>
+                <div>
+                    <div style="font-weight: 700; font-size: 1rem;">@theme.Name</div>
+                    <div class="peripheral-meta" style="margin-top: 0.2rem;">@theme.Description</div>
+                </div>
+            </button>
+        }
+    </div>
+</section>
+
+<section class="grid-2">
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Display Preferences</h2>
+        </div>
+
+        <div class="peripheral-row">
+            <div class="peripheral-info">
+                <div class="peripheral-name">Temperature Unit</div>
+                <div class="peripheral-meta">Choose Celsius or Fahrenheit for CPU &amp; GPU gauges</div>
+            </div>
+            <div class="btn-row">
+                <button type="button" class="btn @(!Prefs.UseFahrenheit ? "btn-primary" : "")" @onclick="() => Prefs.SetTemperatureUnitAsync(false)">°C</button>
+                <button type="button" class="btn @(Prefs.UseFahrenheit ? "btn-primary" : "")" @onclick="() => Prefs.SetTemperatureUnitAsync(true)">°F</button>
+            </div>
+        </div>
+
+        <div class="peripheral-row">
+            <div class="peripheral-info">
+                <div class="peripheral-name">Layout Density</div>
+                <div class="peripheral-meta">Comfortable works best for touch on iPad; Compact fits more on desktop</div>
+            </div>
+            <div class="btn-row">
+                <button type="button" class="btn @(!Prefs.CompactMode ? "btn-primary" : "")" @onclick="() => Prefs.SetCompactModeAsync(false)">Comfortable</button>
+                <button type="button" class="btn @(Prefs.CompactMode ? "btn-primary" : "")" @onclick="() => Prefs.SetCompactModeAsync(true)">Compact</button>
+            </div>
+        </div>
+
+        <div class="peripheral-row">
+            <div class="peripheral-info">
+                <div class="peripheral-name">Full-Screen Mode</div>
+                <div class="peripheral-meta">Toggle browser full screen (on iPad Safari, use Share → Add to Home Screen)</div>
+            </div>
+            <button type="button" class="btn" @onclick="Prefs.ToggleFullscreenAsync">Toggle</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Server &amp; Stream Diagnostics</h2>
+            <button type="button" class="btn" @onclick="State.RefreshAsync">Refresh</button>
+        </div>
+
+        <div class="peripheral-row">
+            <div class="peripheral-info">
+                <div class="peripheral-name">Live Stream (SSE)</div>
+                <div class="peripheral-meta">Real-time updates from Pulse.Server</div>
+            </div>
+            <span class="pill @(State.ConnectionState == StreamConnectionState.Live ? "pill-ok" : "pill-warn")">
+                @State.ConnectionState
+            </span>
+        </div>
+
+        <div class="peripheral-row">
+            <div class="peripheral-info">
+                <div class="peripheral-name">MQTT Broker</div>
+                <div class="peripheral-meta">@(State.ServerHealth?.MqttDetail ?? "Checking...")</div>
+            </div>
+            <span class="pill @(State.ServerHealth?.MqttState == "connected" ? "pill-ok" : "pill-neutral")">
+                @(State.ServerHealth?.MqttState ?? "unknown")
+            </span>
+        </div>
+
+        <div class="peripheral-row">
+            <div class="peripheral-info">
+                <div class="peripheral-name">API Endpoint</div>
+                <div class="peripheral-meta">@Api.BaseAddress</div>
+            </div>
+            <span class="pill pill-neutral">@State.Devices.Count device(s)</span>
+        </div>
+    </div>
+</section>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Prefs.Changed += OnChanged;
+        State.StateChanged += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Prefs.Changed -= OnChanged;
+        State.StateChanged -= OnChanged;
+    }
+}

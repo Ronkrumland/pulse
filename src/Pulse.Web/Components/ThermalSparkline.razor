@@ -1,0 +1,55 @@
+@using System.Globalization
+
+@if (Points.Count < 2)
+{
+    <div class="metric-sub">Collecting live thermal samples...</div>
+}
+else
+{
+    var cpuPath = BuildPolyline(Points, p => p.CpuCelsius);
+    var gpuPath = BuildPolyline(Points, p => p.GpuCelsius);
+
+    <svg class="sparkline-svg" viewBox="0 0 600 130" preserveAspectRatio="none" role="img" aria-label="CPU and GPU temperature trend">
+        <line x1="0" y1="26" x2="600" y2="26" stroke="var(--border-subtle)" stroke-dasharray="4 4" />
+        <line x1="0" y1="65" x2="600" y2="65" stroke="var(--border-subtle)" stroke-dasharray="4 4" />
+        <line x1="0" y1="104" x2="600" y2="104" stroke="var(--border-subtle)" stroke-dasharray="4 4" />
+        @if (!string.IsNullOrEmpty(cpuPath))
+        {
+            <polyline fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="@cpuPath" />
+        }
+        @if (!string.IsNullOrEmpty(gpuPath))
+        {
+            <polyline fill="none" stroke="var(--accent-secondary)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="@gpuPath" />
+        }
+    </svg>
+    <div class="hero-meta">
+        <span class="pill pill-accent">CPU</span>
+        <span class="pill pill-neutral" style="color: var(--accent-secondary);">GPU</span>
+        <span>@Points.Count samples (scale 20°C – 100°C)</span>
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<ThermalPoint> Points { get; set; } = [];
+
+    private static string BuildPolyline(IReadOnlyList<ThermalPoint> points, Func<ThermalPoint, float?> selector)
+    {
+        var coords = new List<string>(points.Count);
+        var maxIndex = Math.Max(1, points.Count - 1);
+        for (var i = 0; i < points.Count; i++)
+        {
+            var value = selector(points[i]);
+            if (value is null)
+            {
+                continue;
+            }
+
+            var x = (double)i / maxIndex * 600.0;
+            var normalized = Math.Clamp((value.Value - 20f) / 80f, 0f, 1f);
+            var y = 120.0 - (normalized * 108.0);
+            coords.Add($"{x.ToString("0.0", CultureInfo.InvariantCulture)},{y.ToString("0.0", CultureInfo.InvariantCulture)}");
+        }
+
+        return string.Join(' ', coords);
+    }
+}

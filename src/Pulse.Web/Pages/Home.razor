@@ -1,0 +1,234 @@
+@page "/"
+@implements IDisposable
+@inject PulseStateService State
+@inject PreferencesService Prefs
+
+<PageTitle>Overview — Pulse</PageTitle>
+
+@if (State.SelectedDevice is not { } device)
+{
+    <div class="card empty-state">
+        <div class="empty-icon">PULSE</div>
+        <h2>No devices reporting yet</h2>
+        <p>Waiting for telemetry from Mosquitto via Pulse.Server.</p>
+        <button type="button" class="btn btn-primary" @onclick="State.RefreshAsync">Refresh Now</button>
+    </div>
+}
+else
+{
+    var hw = device.Telemetry;
+    var session = device.SessionTelemetry;
+    var audio = session?.Audio;
+    var media = session?.NowPlaying;
+    var game = session?.Game;
+    var ramPct = CalcPercent(hw?.MemoryUsedMegabytes, hw?.MemoryTotalMegabytes);
+    var vramPct = CalcPercent(hw?.GpuMemoryUsedMegabytes, hw?.GpuMemoryTotalMegabytes);
+
+    <section class="card hero-card">
+        <div class="hero-row">
+            <div class="hero-identity">
+                <div class="hero-device-name">@device.DeviceId</div>
+                <div class="hero-meta">
+                    <span class="pill @(device.Online ? "pill-ok" : "pill-danger")">
+                        <span class="pill-dot"></span>
+                        @(device.Online ? "Hardware Online" : "Hardware Offline")
+                    </span>
+                    <span class="pill @(device.SessionOnline ? "pill-ok" : "pill-neutral")">
+                        <span class="pill-dot"></span>
+                        @(device.SessionOnline ? $"Session: {device.SessionUserName ?? "Active"}" : "Session Offline")
+                    </span>
+                    @if (device.IsStale && hw is not null)
+                    {
+                        <span class="pill pill-warn">Last-known reading</span>
+                    }
+                    @if (hw?.ObservedAt is { } obs)
+                    {
+                        <span>Updated @obs.ToLocalTime().ToString("h:mm:ss tt")</span>
+                    }
+                </div>
+            </div>
+
+            <div class="hero-meta">
+                @if (game?.IsRunning == true)
+                {
+                    <span class="pill pill-accent">Playing: @(game.GameName ?? game.ProcessName ?? "Game")</span>
+                }
+                else
+                {
+                    <span class="pill pill-neutral">No game running</span>
+                }
+            </div>
+        </div>
+    </section>
+
+    <section class="grid-4">
+        <div class="card">
+            <ThermalGauge Label="CPU Temp" Celsius="@hw?.CpuTemperatureCelsius" Subtitle="Peak core" AccentColor="var(--accent)" />
+        </div>
+        <div class="card">
+            <ThermalGauge Label="GPU Temp" Celsius="@hw?.GpuTemperatureCelsius" Subtitle="Peak sensor" AccentColor="var(--accent-secondary)" />
+        </div>
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">System RAM</h2>
+                <span class="pill pill-neutral">@FormatPct(ramPct)</span>
+            </div>
+            <div class="metric-big">@FormatGb(hw?.MemoryUsedMegabytes)</div>
+            <div class="progress-track">
+                <div class="progress-fill @PercentTone(ramPct)" style="width: @(ramPct ?? 0)%;"></div>
+            </div>
+            <div class="metric-sub">of @FormatGb(hw?.MemoryTotalMegabytes) total</div>
+        </div>
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">GPU VRAM</h2>
+                <span class="pill pill-neutral">@FormatPct(vramPct)</span>
+            </div>
+            <div class="metric-big">@FormatGb(hw?.GpuMemoryUsedMegabytes)</div>
+            <div class="progress-track">
+                <div class="progress-fill secondary" style="width: @(vramPct ?? 0)%;"></div>
+            </div>
+            <div class="metric-sub">of @FormatGb(hw?.GpuMemoryTotalMegabytes) total</div>
+        </div>
+    </section>
+
+    <section class="grid-2">
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Quick Audio &amp; Media</h2>
+                <a class="pill pill-accent" style="text-decoration:none;" href="controls">Full Controller →</a>
+            </div>
+
+            @if (audio is not null)
+            {
+                <div class="metric-sub">Output: <strong>@(audio.DefaultPlaybackDeviceName ?? "Unknown")</strong></div>
+                <div class="slider-row">
+                    <button type="button"
+                            class="btn @(audio.PlaybackMuted == true ? "btn-danger" : "")"
+                            disabled="@(!device.SessionOnline)"
+                            @onclick="() => ToggleMute(device.DeviceId, audio.PlaybackMuted != true)">
+                        @(audio.PlaybackMuted == true ? "Unmute" : "Mute")
+                    </button>
+                    <input type="range"
+                           class="volume-slider"
+                           min="0"
+                           max="100"
+                           value="@(audio.PlaybackVolumePercent ?? 0)"
+                           disabled="@(!device.SessionOnline)"
+                           @onchange="e => OnVolumeChanged(device.DeviceId, e)" />
+                    <span class="volume-readout">@(audio.PlaybackVolumePercent ?? 0)%</span>
+                </div>
+            }
+            else
+            {
+                <div class="metric-sub">Audio telemetry unavailable.</div>
+            }
+
+            <div class="media-deck">
+                <div class="peripheral-row">
+                    <div class="peripheral-info">
+                        <div class="peripheral-name">@(media?.IsActive == true ? (media.Title ?? "Playing") : "Nothing Playing")</div>
+                        <div class="peripheral-meta">
+                            @(media?.IsActive == true
+                                ? $"{media.Artist ?? "Unknown artist"}{(string.IsNullOrWhiteSpace(media.SourceApp) ? "" : $" · {media.SourceApp}")}"
+                                : (media?.PlaybackStatus ?? "Idle"))
+                        </div>
+                    </div>
+                    <span class="pill @(media?.IsActive == true ? "pill-accent" : "pill-neutral")">@(media?.PlaybackStatus ?? "Idle")</span>
+                </div>
+                <div class="media-buttons">
+                    <button type="button" class="btn media-btn" disabled="@(!device.SessionOnline)" @onclick='() => SendMedia(device.DeviceId, "media.previous")'>⏮</button>
+                    <button type="button" class="btn btn-primary media-btn" disabled="@(!device.SessionOnline)" @onclick='() => SendMedia(device.DeviceId, "media.play_pause")'>⏯</button>
+                    <button type="button" class="btn media-btn" disabled="@(!device.SessionOnline)" @onclick='() => SendMedia(device.DeviceId, "media.stop")'>⏹</button>
+                    <button type="button" class="btn media-btn" disabled="@(!device.SessionOnline)" @onclick='() => SendMedia(device.DeviceId, "media.next")'>⏭</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Peripherals &amp; Battery</h2>
+                <a class="pill pill-neutral" style="text-decoration:none;" href="hardware">Details →</a>
+            </div>
+
+            <div class="device-tile-list">
+                @if (session?.Keyboard is { } kb && !string.IsNullOrWhiteSpace(kb.Name))
+                {
+                    <div class="peripheral-row">
+                        <div class="peripheral-info">
+                            <div class="peripheral-name">@kb.Name</div>
+                            <div class="peripheral-meta">Active Keyboard · @(kb.ConnectionType ?? "Connected")</div>
+                        </div>
+                        <BatteryBadge BatteryPercent="@kb.BatteryPercent" IsCharging="@kb.IsCharging" />
+                    </div>
+                }
+
+                @if (session?.LogitechPeripherals is { Count: > 0 } peripherals)
+                {
+                    @foreach (var item in peripherals)
+                    {
+                        <div class="peripheral-row">
+                            <div class="peripheral-info">
+                                <div class="peripheral-name">@item.Name</div>
+                                <div class="peripheral-meta">@item.Vendor @item.Category · @(item.ConnectionType ?? (item.IsConnected ? "Connected" : "Disconnected"))</div>
+                            </div>
+                            <BatteryBadge BatteryPercent="@item.BatteryPercent" IsCharging="@item.IsCharging" />
+                        </div>
+                    }
+                }
+                else if (session?.Keyboard is null)
+                {
+                    <div class="metric-sub">No peripherals reported yet.</div>
+                }
+            </div>
+        </div>
+    </section>
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        State.StateChanged += OnChanged;
+        Prefs.Changed += OnChanged;
+    }
+
+    private Task ToggleMute(string deviceId, bool muted) =>
+        State.SendCommandAsync(deviceId, "audio.set_playback_mute", new { muted });
+
+    private Task OnVolumeChanged(string deviceId, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var volume))
+        {
+            return State.SendCommandAsync(deviceId, "audio.set_playback_volume", new { volumePercent = volume });
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task SendMedia(string deviceId, string action) =>
+        State.SendCommandAsync(deviceId, action);
+
+    private static int? CalcPercent(float? used, float? total) =>
+        used is float u && total is float t && t > 0
+            ? (int)Math.Round(Math.Clamp(u / t * 100f, 0f, 100f))
+            : null;
+
+    private static string FormatPct(int? pct) => pct is int p ? $"{p}%" : "—";
+
+    private static string FormatGb(float? mb) => mb is float m ? $"{m / 1024f:0.1} GB" : "—";
+
+    private static string PercentTone(int? pct) => pct switch
+    {
+        >= 90 => "danger",
+        >= 75 => "warn",
+        _ => ""
+    };
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        State.StateChanged -= OnChanged;
+        Prefs.Changed -= OnChanged;
+    }
+}

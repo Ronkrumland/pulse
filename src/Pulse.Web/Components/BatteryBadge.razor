@@ -1,0 +1,27 @@
+@if (BatteryPercent is int pct)
+{
+    var clamped = Math.Clamp(pct, 0, 100);
+    var tone = IsCharging == true
+        ? "pill-accent"
+        : clamped <= 20 ? "pill-danger"
+        : clamped <= 45 ? "pill-warn"
+        : "pill-ok";
+
+    <span class="battery-pill @tone" title="@(IsCharging == true ? "Charging" : "Battery level")">
+        <span class="battery-bar" aria-hidden="true">
+            <span class="battery-fill" style="width: @(clamped)%;"></span>
+        </span>
+        <span>@(clamped)%@(IsCharging == true ? " ⚡" : "")</span>
+    </span>
+}
+else
+{
+    <span class="pill pill-neutral" title="Battery level not currently reported">
+        Battery —
+    </span>
+}
+
+@code {
+    [Parameter] public int? BatteryPercent { get; set; }
+    [Parameter] public bool? IsCharging { get; set; }
+}
