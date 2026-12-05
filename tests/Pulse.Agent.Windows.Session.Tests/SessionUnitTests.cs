@@ -167,9 +167,25 @@ public class SessionUnitTests
     {
         Assert.Equal("Spotify", NowPlayingCollector.FormatSourceApp("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
         Assert.Equal("Mouse", LogitechPeripheralCollector.InferCategoryFromName("PRO X SUPERLIGHT 2"));
+        Assert.Equal("Mouse", LogitechPeripheralCollector.InferCategoryFromName("LIFT"));
         Assert.Equal("Headset", LogitechPeripheralCollector.InferCategoryFromName("Logitech G733 Gaming Headset"));
         Assert.Equal("Bluetooth", KeyboardCollector.InferConnectionType(@"\\?\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02046d"));
         Assert.InRange(LogitechPeripheralCollector.EstimateLiPoPercent(3900), 50, 70);
+
+        const string sampleLgHub = """
+            "battery/g502x-plus/percentage": {
+                "percentage": 54,
+                "time": "2026-12-04T23:26:29Z"
+            }
+            "battery/prox2wirelessheadset/percentage": {
+                "percentage": 81,
+                "time": "2026-12-03T14:08:22Z"
+            }
+            """;
+        var parsed = LogitechPeripheralCollector.ParseLgHubBatteryEntries(sampleLgHub);
+        Assert.Equal(2, parsed.Count);
+        Assert.Contains(parsed, e => e.Slug == "g502x-plus" && e.Percentage == 54);
+        Assert.Contains(parsed, e => e.Slug == "prox2wirelessheadset" && e.Percentage == 81);
 
         var tooltip = TrayIconFactory.FormatTooltip(
             new WindowsServiceStatusInfo("Pulse Agent", true, "Running", ServiceControllerStatus.Running, "Automatic"),

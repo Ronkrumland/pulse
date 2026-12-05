@@ -73,6 +73,7 @@ internal sealed class KeyboardCollector(ILogger<KeyboardCollector> logger) : IKe
 
             // If this is a Logitech keyboard (VID_046D) or matches a detected Logitech keyboard, enrich with HID++ battery
             if (devicePath.Contains("VID_046D", StringComparison.OrdinalIgnoreCase)
+                || devicePath.Contains("VID&02046D", StringComparison.OrdinalIgnoreCase)
                 || devicePath.Contains("VID&0002046D", StringComparison.OrdinalIgnoreCase))
             {
                 var logiKb = logitechPeripherals.FirstOrDefault(p =>
@@ -86,6 +87,17 @@ internal sealed class KeyboardCollector(ILogger<KeyboardCollector> logger) : IKe
                     {
                         connectionType = logiKb.ConnectionType;
                     }
+                }
+            }
+            else if (devicePath.Contains("VID_3434", StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(name) || name.Contains("HID", StringComparison.OrdinalIgnoreCase)))
+            {
+                name = devicePath.Contains("PID_D03", StringComparison.OrdinalIgnoreCase)
+                    ? "Keychron Keyboard (2.4GHz Link)"
+                    : "Keychron Keyboard";
+                if (devicePath.Contains("PID_D03", StringComparison.OrdinalIgnoreCase))
+                {
+                    connectionType = "2.4GHz Wireless";
                 }
             }
 

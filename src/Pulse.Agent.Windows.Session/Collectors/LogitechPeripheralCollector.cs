@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32.SafeHandles;
 using Pulse.Contracts;
@@ -11,7 +12,7 @@ public interface ILogitechCollector
     IReadOnlyList<PeripheralInfo> ReadPeripherals();
 }
 
-internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralCollector> logger) : ILogitechCollector
+internal sealed partial class LogitechPeripheralCollector(ILogger<LogitechPeripheralCollector> logger) : ILogitechCollector
 {
     private const ushort LogitechVendorId = 0x046D;
     private const byte HidppShortReportId = 0x10;
@@ -56,6 +57,15 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
             logger.LogDebug(ex, "PnP Logitech scan encountered an error");
         }
 
+        try
+        {
+            MergeLgHubBatteries(results);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "LGHUB settings.db battery scan encountered an error");
+        }
+
         return results.Values
             .OrderBy(p => p.Category, StringComparer.OrdinalIgnoreCase)
             .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
@@ -92,6 +102,7 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
                 }
 
                 if (!path.Contains("vid_046d", StringComparison.OrdinalIgnoreCase)
+                    && !path.Contains("vid&02046d", StringComparison.OrdinalIgnoreCase)
                     && !path.Contains("vid&0002046d", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -494,6 +505,7 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
             var members = group.ToList();
             var isLogitech = members.Any(m =>
                 m.InstanceId.Contains("VID_046D", StringComparison.OrdinalIgnoreCase)
+                || m.InstanceId.Contains("VID&02046D", StringComparison.OrdinalIgnoreCase)
                 || m.InstanceId.Contains("VID&0002046D", StringComparison.OrdinalIgnoreCase)
                 || (m.Manufacturer?.Contains("Logitech", StringComparison.OrdinalIgnoreCase) ?? false)
                 || (m.FriendlyName?.Contains("Logitech", StringComparison.OrdinalIgnoreCase) ?? false));
@@ -514,7 +526,21 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
 
             if (string.IsNullOrWhiteSpace(bestName))
             {
-                continue;
+                // Lightspeed USB receivers often expose only generic PnP names like "USB Input Device"
+                if (members.Any(m => m.InstanceId.Contains("PID_C547", StringComparison.OrdinalIgnoreCase)
+                    || m.InstanceId.Contains("PID_C539", StringComparison.OrdinalIgnoreCase)
+                    || m.InstanceId.Contains("PID_C548", StringComparison.OrdinalIgnoreCase)))
+                {
+                    bestName = "Logitech LIGHTSPEED Mouse";
+                }
+                else if (members.Any(m => m.InstanceId.Contains("PID_0AF7", StringComparison.OrdinalIgnoreCase)))
+                {
+                    bestName = "PRO X 2 LIGHTSPEED";
+                }
+                else
+                {
+                    continue;
+                }
             }
 
             var category = InferCategoryFromName(bestName);
@@ -565,6 +591,135 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
         }
     }
 
+    private static void MergeLgHubBatteries(Dictionary<string, PeripheralInfo> results)
+    {
+        var dbPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LGHUB",
+            "settings.db");
+
+        if (!File.Exists(dbPath))
+        {
+            return;
+        }
+
+        string text;
+        using (var fs = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var buf = new byte[fs.Length];
+            var totalRead = 0;
+            while (totalRead < buf.Length)
+            {
+                var n = fs.Read(buf, totalRead, buf.Length - totalRead);
+                if (n <= 0) break;
+                totalRead += n;
+            }
+
+            text = Encoding.UTF8.GetString(buf, 0, totalRead);
+        }
+
+        var entries = ParseLgHubBatteryEntries(text);
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        // Only attach G HUB battery readings to peripherals that are currently present/connected,
+        // preferring the most recently updated entry when matching by category (e.g. Lightspeed receiver).
+        foreach (var entry in entries.OrderByDescending(e => e.ObservedAt))
+        {
+            var (displayName, category) = MapLgHubSlug(entry.Slug);
+
+            // 1. Direct name match (e.g. "PRO X 2 LIGHTSPEED" <-> "prox2wirelessheadset")
+            var matchKey = results.Keys.FirstOrDefault(k =>
+                NormalizeForMatch(k).Contains(NormalizeForMatch(displayName), StringComparison.OrdinalIgnoreCase)
+                || NormalizeForMatch(displayName).Contains(NormalizeForMatch(k), StringComparison.OrdinalIgnoreCase));
+
+            // 2. Category fallback for generic USB/Lightspeed receiver entries (e.g. "Logitech LIGHTSPEED Mouse")
+            if (matchKey is null)
+            {
+                matchKey = results
+                    .Where(kv => kv.Value.Category.Equals(category, StringComparison.OrdinalIgnoreCase)
+                        && !kv.Value.BatteryPercent.HasValue
+                        && !string.Equals(kv.Value.ConnectionType, "Bluetooth", StringComparison.OrdinalIgnoreCase))
+                    .Select(kv => kv.Key)
+                    .FirstOrDefault();
+            }
+
+            if (matchKey is not null)
+            {
+                var existing = results[matchKey];
+                if (!existing.BatteryPercent.HasValue)
+                {
+                    var upgradedName = existing.Name.Equals("Logitech LIGHTSPEED Mouse", StringComparison.OrdinalIgnoreCase)
+                        ? displayName
+                        : existing.Name;
+                    results.Remove(matchKey);
+                    results[upgradedName] = existing with
+                    {
+                        Name = upgradedName,
+                        BatteryPercent = entry.Percentage,
+                        ConnectionType = existing.ConnectionType ?? "Lightspeed / G HUB"
+                    };
+                }
+            }
+        }
+    }
+
+    internal sealed record LgHubBatteryEntry(string Slug, int Percentage, DateTimeOffset ObservedAt);
+
+    internal static List<LgHubBatteryEntry> ParseLgHubBatteryEntries(string content)
+    {
+        var list = new List<LgHubBatteryEntry>();
+        foreach (Match match in LgHubBatteryRegex().Matches(content))
+        {
+            var slug = match.Groups["slug"].Value.Trim();
+            if (!int.TryParse(match.Groups["pct"].Value, out var pct) || pct is < 0 or > 100)
+            {
+                continue;
+            }
+
+            DateTimeOffset.TryParse(match.Groups["time"].Value, out var observedAt);
+            list.Add(new LgHubBatteryEntry(slug, pct, observedAt));
+        }
+
+        return list;
+    }
+
+    private static (string DisplayName, string Category) MapLgHubSlug(string slug)
+    {
+        var lower = slug.ToLowerInvariant();
+        if (lower.Contains("prox2") && lower.Contains("headset")) return ("PRO X 2 LIGHTSPEED", "Headset");
+        if (lower.Contains("g502x-plus")) return ("Logitech G502 X PLUS", "Mouse");
+        if (lower.Contains("g502x")) return ("Logitech G502 X LIGHTSPEED", "Mouse");
+        if (lower.Contains("superlight2")) return ("Logitech PRO X SUPERLIGHT 2", "Mouse");
+        if (lower.Contains("superlight")) return ("Logitech PRO X SUPERLIGHT", "Mouse");
+        if (lower.Contains("g515")) return ("Logitech G515 LIGHTSPEED", "Keyboard");
+        if (lower.Contains("g915")) return ("Logitech G915 LIGHTSPEED", "Keyboard");
+        if (lower.Contains("g733")) return ("Logitech G733 LIGHTSPEED", "Headset");
+        if (lower.Contains("g535")) return ("Logitech G535 LIGHTSPEED", "Headset");
+
+        var formatted = slug.Replace('-', ' ').Replace('_', ' ').ToUpperInvariant();
+        return ($"Logitech {formatted}", InferCategoryFromName(formatted));
+    }
+
+    private static string NormalizeForMatch(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var ch in s)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    [GeneratedRegex("\"battery/(?<slug>[^\"/]+)/percentage\"\\s*:\\s*\\{[^{}]*\"percentage\"\\s*:\\s*(?<pct>\\d+)[^{}]*\"time\"\\s*:\\s*\"(?<time>[^\"]+)\"", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex LgHubBatteryRegex();
+
     internal static string InferCategoryFromName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -578,6 +733,7 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
             || name.Contains("G305", StringComparison.OrdinalIgnoreCase)
             || name.Contains("G703", StringComparison.OrdinalIgnoreCase)
             || name.Contains("G903", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("LIFT", StringComparison.OrdinalIgnoreCase)
             || name.Contains("MX Master", StringComparison.OrdinalIgnoreCase)
             || name.Contains("MX Anywhere", StringComparison.OrdinalIgnoreCase)
             || name.Contains("MX Vertical", StringComparison.OrdinalIgnoreCase))
@@ -588,6 +744,7 @@ internal sealed class LogitechPeripheralCollector(ILogger<LogitechPeripheralColl
         if (name.Contains("Keyboard", StringComparison.OrdinalIgnoreCase)
             || name.Contains("G915", StringComparison.OrdinalIgnoreCase)
             || name.Contains("G715", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("G515", StringComparison.OrdinalIgnoreCase)
             || name.Contains("TKL", StringComparison.OrdinalIgnoreCase)
             || name.Contains("MX Keys", StringComparison.OrdinalIgnoreCase)
             || name.Contains("MX Mechanical", StringComparison.OrdinalIgnoreCase))
